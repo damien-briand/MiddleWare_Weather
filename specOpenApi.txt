@@ -1,0 +1,201 @@
+openapi: 3.0.3
+
+info:
+  title: Meteo App — API Documentation
+  description: >
+    Weather application built using a **Kafka-based parallel microservices architecture**.
+
+    - **API Consumer** (port 3001) — Open-Meteo external API + Redis cache + Kafka producer (`weather.raw`)
+    - **Service Scoring** (port 3002) — Kafka consumer, score computation
+    - **Service Alerts** (port 3003) — Kafka consumer, alert generation
+    - **Service Recommendations** (port 3004) — Kafka consumer, recommendations
+    - **Public API** (port 3005) — Public API, polls micro-services and merges results
+
+    Only the Public API (port 3005) is intended for external clients.
+  version: 2.0.0
+  contact:
+    name: Meteo App Team
+
+servers:
+  - url: http://localhost:3005
+    description: Public API (client entry point)
+  - url: http://localhost:3002
+    description: Service Scoring (internal)
+  - url: http://localhost:3003
+    description: Service Alerts (internal)
+  - url: http://localhost:3004
+    description: Service Recommendations (internal)
+  - url: http://localhost:3001
+    description: API Consumer — External API (internal)
+
+tags:
+  - name: Public
+    description: Endpoints exposed to clients (Public API — port 3005)
+  - name: Scoring
+    description: Scoring micro-service (port 3002)
+  - name: Alerts
+    description: Alerts micro-service (port 3003)
+  - name: Recommendations
+    description: Recommendations micro-service (port 3004)
+  - name: External Data
+    description: Raw data + Kafka publish (API Consumer — port 3001)
+  - name: Cache
+    description: Redis cache management (API Consumer)
+
+paths:
+
+  /api/v1/weather:
+    get:
+      tags: [Public]
+      summary: Complete weather information with parallel analysis
+      description: >
+        Triggers API Consumer (fetch + Kafka publish), polls Scoring/Alerts/Recommendations
+        in parallel, merges and returns the unified response.
+      operationId: getWeather
+      parameters:
+        - name: city
+          in: query
+          required: true
+          schema:
+            type: string
+          example: Paris
+      responses:
+        '200':
+          description: Merged weather response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeatherPublicResponse'
+        '400':
+          description: Missing city parameter
+        '500':
+          description: Aggregation error
+
+  /api/v1/history:
+    get:
+      tags: [Public]
+      summary: Search history
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 10
+      responses:
+        '200':
+          description: History list
+
+  /api/v1/health:
+    get:
+      tags: [Public]
+      summary: Healthcheck
+      responses:
+        '200':
+          description: Service healthy
+
+  /score/{requestId}:
+    get:
+      tags: [Scoring]
+      summary: Get score by requestId
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Score ready
+        '202':
+          description: Processing pending
+        '404':
+          description: Not found
+
+  /alerts/{requestId}:
+    get:
+      tags: [Alerts]
+      summary: Get alerts by requestId
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Alerts ready
+        '202':
+          description: Processing pending
+        '404':
+          description: Not found
+
+  /recommendations/{requestId}:
+    get:
+      tags: [Recommendations]
+      summary: Get recommendations by requestId
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Recommendations ready
+        '202':
+          description: Processing pending
+        '404':
+          description: Not found
+
+  /weather:
+    get:
+      tags: [External Data]
+      summary: Fetch raw weather and publish to Kafka
+      parameters:
+        - name: city
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Weather data with requestId
+        '503':
+          description: Kafka unavailable
+
+components:
+  schemas:
+    WeatherPublicResponse:
+      type: object
+      properties:
+        location:
+          type: string
+        requestId:
+          type: string
+          format: uuid
+        score:
+          type: object
+          properties:
+            requestId:
+              type: string
+            score:
+              type: integer
+            details:
+              type: object
+        alerts:
+          type: array
+          items:
+            type: object
+            properties:
+              level:
+                type: string
+                enum: [low, medium, high]
+              message:
+                type: string
+        recommendations:
+          type: array
+          items:
+            type: string

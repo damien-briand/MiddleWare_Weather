@@ -1,0 +1,153 @@
+services:
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --save 60 1 --loglevel warning
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - weather-net
+
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - weather-net
+
+  api-consumer:
+    build:
+      context: .
+      dockerfile: src/api-consumer/Dockerfile
+    container_name: api-consumer
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    environment:
+      - NODE_ENV=production
+      - REDIS_URL=redis://redis:6379
+      - KAFKA_BROKER=kafka:9092
+      - KAFKA_CLIENT_ID=api-consumer
+    ports:
+      - "3001:3001"
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - weather-net
+
+  service-scoring:
+    build:
+      context: .
+      dockerfile: src/business-logic/service-scoring/Dockerfile
+    container_name: service-scoring
+    environment:
+      - NODE_ENV=production
+      - KAFKA_BROKER=kafka:9092
+      - KAFKA_CLIENT_ID=service-scoring
+      - KAFKA_GROUP_ID=scoring-group
+    ports:
+      - "3002:3002"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - weather-net
+
+  service-alerts:
+    build:
+      context: .
+      dockerfile: src/business-logic/service-alerts/Dockerfile
+    container_name: service-alerts
+    environment:
+      - NODE_ENV=production
+      - KAFKA_BROKER=kafka:9092
+      - KAFKA_CLIENT_ID=service-alerts
+      - KAFKA_GROUP_ID=alerts-group
+    ports:
+      - "3003:3003"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - weather-net
+
+  service-recommendations:
+    build:
+      context: .
+      dockerfile: src/business-logic/service-recommendations/Dockerfile
+    container_name: service-recommendations
+    environment:
+      - NODE_ENV=production
+      - KAFKA_BROKER=kafka:9092
+      - KAFKA_CLIENT_ID=service-recommendations
+      - KAFKA_GROUP_ID=recommendations-group
+    ports:
+      - "3004:3004"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - weather-net
+
+  public-api:
+    build:
+      context: .
+      dockerfile: src/public-api/Dockerfile
+    container_name: public-api
+    environment:
+      - NODE_ENV=production
+      - API_CONSUMER_URL=http://api-consumer:3001
+      - SCORING_URL=http://service-scoring:3002
+      - ALERTS_URL=http://service-alerts:3003
+      - RECOMMENDATIONS_URL=http://service-recommendations:3004
+    ports:
+      - "3005:3005"
+    depends_on:
+      - api-consumer
+      - service-scoring
+      - service-alerts
+      - service-recommendations
+    restart: unless-stopped
+    networks:
+      - weather-net
+
+networks:
+  weather-net:
+    driver: bridge
+
+volumes:
+  redis_data:

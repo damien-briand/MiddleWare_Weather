@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Micro Interface</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #0f172a;
+        --card: #1e293b;
+        --text: #e2e8f0;
+        --muted: #94a3b8;
+        --accent: #38bdf8;
+      }
+
+      * {
+        box-sizing: border-box;
+        font-family: Inter, Segoe UI, Roboto, sans-serif;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at top, #1d4ed8 0%, var(--bg) 55%);
+        color: var(--text);
+      }
+
+      .card {
+        width: min(92vw, 360px);
+        padding: 18px;
+        border-radius: 14px;
+        background: color-mix(in oklab, var(--card), black 12%);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        font-size: 1.1rem;
+      }
+
+      p {
+        margin: 0 0 14px;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      .row {
+        display: flex;
+        gap: 8px;
+      }
+
+      input,
+      button {
+        border: 0;
+        border-radius: 10px;
+        padding: 10px 12px;
+      }
+
+      input {
+        flex: 1;
+        background: #0b1220;
+        color: var(--text);
+      }
+
+      button {
+        background: var(--accent);
+        color: #082f49;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .result {
+        margin-top: 12px;
+        padding: 10px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.06);
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+      }
+
+      .result.loading {
+        opacity: 0.85;
+      }
+
+      .section-title {
+        margin: 14px 0 8px;
+        font-size: 0.85rem;
+        color: var(--muted);
+      }
+
+      .history {
+        margin: 0;
+        padding-left: 18px;
+      }
+
+      .history li {
+        margin: 6px 0;
+        color: color-mix(in oklab, var(--text), white 8%);
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>Micro interface</h1>
+      <p>Enter a city name to call the public API.</p>
+
+      <div class="row">
+        <input id="city" type="text" placeholder="e.g. Paris" />
+        <button id="showBtn" type="button">Show</button>
+      </div>
+
+      <div class="result" id="result">Waiting…</div>
+
+      <div class="section-title">History (recent searches)</div>
+      <ol class="history" id="history"></ol>
+    </main>
+
+    <script>
+      const cityInput = document.getElementById('city');
+      const showButton = document.getElementById('showBtn');
+      const result = document.getElementById('result');
+      const historyList = document.getElementById('history');
+
+      const API_BASE_URL = 'http://localhost:3005/api/v1';
+
+      function setLoading(isLoading) {
+        if (isLoading) {
+          result.classList.add('loading');
+          showButton.disabled = true;
+          result.textContent = 'Loading…';
+          return;
+        }
+
+        result.classList.remove('loading');
+        showButton.disabled = false;
+      }
+
+      function escapeHtml(value) {
+        const div = document.createElement('div');
+        div.textContent = String(value);
+        return div.innerHTML;
+      }
+
+      async function fetchJson(url) {
+        const response = await fetch(url, {
+          method: 'GET',
+          headers: { 'Accept': 'application/json' }
+        });
+
+        if (!response.ok) {
+          const text = await response.text().catch(() => '');
+          throw new Error(`HTTP ${response.status} — ${text || response.statusText}`);
+        }
+
+        return response.json();
+      }
+
+      async function refreshHistory() {
+        const data = await fetchJson(`${API_BASE_URL}/history?limit=5`);
+        const items = Array.isArray(data.history) ? data.history : [];
+
+        historyList.innerHTML = items
+          .map((h) => {
+            const city = escapeHtml(h.city || '');
+            const country = escapeHtml(h.country || '');
+            const temp = typeof h.temperature === 'number' ? `${h.temperature}°C` : '';
+            const score = typeof h.score === 'number' ? `${h.score}/100` : '';
+            const when = escapeHtml(h.searched_at || '');
+            return `<li><strong>${city}</strong> ${country ? `(${country})` : ''} — ${temp} — score ${score}<br /><span style="color: var(--muted); font-size: 0.8rem;">${when}</span></li>`;
+          })
+          .join('');
+      }
+
+      async function searchWeather(city) {
+        const data = await fetchJson(`${API_BASE_URL}/weather?city=${encodeURIComponent(city)}`);
+
+        const details = (data.score && data.score.details) ? data.score.details : {};
+        const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+        const recommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
+
+        const cityName = escapeHtml(data.location || city);
+        const temp = typeof details.temperature === 'number' ? `${details.temperature}°C` : '—';
+        const condition = escapeHtml(details.condition || '');
+        const score = typeof data.score?.score === 'number' ? `${data.score.score}/100` : '—';
+        const alert = escapeHtml(alerts[0]?.message || '');
+        const recosHtml = recommendations
+          .map((r) => `<li>${escapeHtml(r)}</li>`)
+          .join('');
+
+        result.innerHTML = `
+          <div>
+            <div><strong>${cityName}</strong></div>
+            <div style="margin-top: 4px; color: var(--muted);">
+              ${temp}${condition ? ` — ${condition}` : ''} · score ${score}
+            </div>
+            ${alert ? `<div style="margin-top: 6px;">${alert}</div>` : ''}
+            ${recosHtml ? `<ul style="margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 0.9rem;">${recosHtml}</ul>` : ''}
+          </div>
+        `;
+      }
+
+      async function runSearch() {
+        const city = cityInput.value.trim();
+
+        if (city.length === 0) {
+          result.textContent = 'Please enter a city.';
+          return;
+        }
+
+        try {
+          setLoading(true);
+          await searchWeather(city);
+          await refreshHistory();
+        } catch (e) {
+          result.textContent = `Error: ${e && e.message ? e.message : 'API call failed.'}`;
+        } finally {
+          setLoading(false);
+        }
+      }
+
+      showButton.addEventListener('click', () => {
+        runSearch();
+      });
+
+      cityInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          runSearch();
+        }
+      });
+
+      refreshHistory().catch(() => {
+        historyList.innerHTML =
+          '<li style="color: var(--muted);">History unavailable (API not running?)</li>';
+      });
+    </script>
+  </body>
+</html>
+

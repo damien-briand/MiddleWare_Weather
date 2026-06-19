@@ -1,0 +1,7 @@
+module.exports = {
+  testEnvironment: 'node',
+  testMatch: ['**/__tests__/**/*.test.js'],
+  verbose: true,
+  collectCoverageFrom: ['logic.js', 'request-store.js'],
+  coverageDirectory: 'coverage'
+};
